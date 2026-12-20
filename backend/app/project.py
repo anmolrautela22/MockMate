@@ -199,7 +199,7 @@ def sanitize_project(project: dict | None) -> dict | None:
         "topics": [str(t)[:40] for t in topics[:10]] if isinstance(topics, list) else [],
         "tech_stack": str(project.get("tech_stack") or "")[:300],
         "readme_excerpt": clean_readme(str(project.get("readme_excerpt") or "")),
-        "source": project.get("source") if project.get("source") in ("github", "manual", "resume") else "manual",
+        "source": project.get("source") if project.get("source") in ("github", "manual", "resume", "jd") else "manual",
         "projects": [str(x)[:120] for x in project.get("projects", [])[:8]] if isinstance(project.get("projects"), list) else [],
         "skills": [str(x)[:60] for x in project.get("skills", [])[:14]] if isinstance(project.get("skills"), list) else [],
         "mock": bool(project.get("mock")),

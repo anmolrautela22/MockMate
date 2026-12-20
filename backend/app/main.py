@@ -1,6 +1,6 @@
-"""MockMate backend — complete: Phases 1-5 (voice loop, interview
-engine, add-your-project, analysis/retry/history, hardening +
-deploy-ready single service, resume round + company-style modes).
+"""MockMate backend — platform v2: voice mock interviews plus Resume
+Scorer, JD Match, and a browsable question bank, in one service.
+(Phases 1-5 built the interview coach; v2 made it a multi-tool site.)
 
 Phase 1:
   GET  /health          -> {"status": "ok", "mock_ai": bool}
@@ -19,6 +19,18 @@ Phase 2:
                                          indicators, rubric scores, and the
                                          next prompt (follow-up or question)
   GET  /api/sessions/{id}/report      -> all answers + averages
+
+Platform tools:
+  POST /api/resume-score              -> heuristic + LLM resume score /100
+  POST /api/resume-score/pdf          -> same, from an uploaded PDF resume
+  POST /api/jd-match                  -> JD keyword coverage + suggestions
+  POST /api/jd-match/pdf              -> same, resume side as uploaded PDF
+  POST /api/resume/pdf                -> resume-round profile from a PDF
+  GET  /api/questions?category=&group=&difficulty=&q=
+                                      -> browse/search the full question
+                                         bank (DSA, CS, ML/AI, rounds)
+  (JD practice = POST /api/sessions {mode: "jd", project: JD context};
+   question practice = {mode, question} asks that question first.)
 
 Phase 3:
   POST /api/sessions/{id}/retry/{answer_id}
@@ -59,12 +71,17 @@ from pydantic import BaseModel
 from . import db
 from .analysis import delivery_metrics
 from .audio import analyze_wav_bytes
-from .llm import (RUBRIC, extract_resume_profile, generate_feedback,
-                  generate_project_questions, generate_resume_questions)
+from .llm import (RUBRIC, extract_jd_keywords, extract_resume_profile,
+                  generate_feedback, generate_jd_questions,
+                  generate_project_questions, generate_resume_questions,
+                  review_resume)
+from .scorer import heuristic_score, jd_match, score_label
 from .project import (
     MOCK_PROJECT, ProjectError, fetch_github_project, manual_project,
     parse_github_url, project_summary, sanitize_project,
 )
+from .bank import DIFFICULTIES, bank_categories
+from .pdf import PdfError, extract_pdf_text
 from .questions import MODES, QUESTIONS_PER_SESSION, pick_questions
 from .resume import ResumeError, validate_resume_text
 
@@ -136,7 +153,7 @@ def health():
     except Exception:
         db_ok = False
     return {"status": "ok" if db_ok else "degraded", "mock_ai": mock_mode(),
-            "db_ok": db_ok, "version": "1.0.0"}
+            "db_ok": db_ok, "version": "2.1.3"}
 
 
 @app.get("/api/question")
@@ -299,6 +316,18 @@ async def transcribe(audio: UploadFile = File(...), duration_seconds: float = Fo
 class StartSession(BaseModel):
     mode: str
     project: dict | None = None
+    question: str | None = None  # question-bank practice: asked first
+
+
+class ResumeScoreRequest(BaseModel):
+    text: str
+    target_role: str = ""
+
+
+class JdMatchRequest(BaseModel):
+    resume_text: str
+    jd_text: str
+    role_label: str = ""
 
 
 class GithubProject(BaseModel):
@@ -346,6 +375,31 @@ async def resume_profile(body: ResumeText):
         raise HTTPException(status_code=400, detail=str(exc))
     profile = await extract_resume_profile(text)
     return {"resume": profile, "mock_ai": mock_mode()}
+
+
+async def _read_pdf_upload(file: UploadFile) -> dict:
+    """Read + extract an uploaded PDF resume, plain-language errors."""
+    data = await file.read()
+    try:
+        return extract_pdf_text(data, file.filename or "",
+                                file.content_type or "")
+    except PdfError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/resume/pdf")
+async def resume_profile_pdf(file: UploadFile = File(...)):
+    """Resume-round profile from an uploaded PDF (text extracted here)."""
+    extracted = await _read_pdf_upload(file)
+    try:
+        text = validate_resume_text(extracted["text"])
+    except ResumeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    profile = await extract_resume_profile(text)
+    return {"resume": profile, "mock_ai": mock_mode(),
+            "extracted": {k: extracted[k] for k in
+                          ("filename", "pages", "word_count", "preview")},
+            "extracted_text": text}
 
 
 @app.post("/api/project/github")
@@ -410,10 +464,17 @@ def session_view(session: dict) -> dict:
 
 @app.get("/api/modes")
 def modes():
+    """The interview rounds for the picker (7 rounds + JD practice).
+
+    The hidden "practice" mode backs question-bank practise sessions and
+    is deliberately not a round card.
+    """
     return {
         "modes": [
-            {"id": mode_id, "label": info["label"], "description": info["description"]}
-            for mode_id, info in MODES.items()
+            {"id": mode_id, "label": info["label"],
+             "description": info["description"],
+             "questions_per_session": QUESTIONS_PER_SESSION}
+            for mode_id, info in MODES.items() if not info.get("hidden")
         ]
     }
 
@@ -433,9 +494,17 @@ async def start_session(body: StartSession, request: Request):
                    "owner needs to set the API key.",
         )
     project = (sanitize_project(body.project)
-               if body.mode in ("project", "resume") else None)
-    if project and body.mode == "resume":
+               if body.mode in ("project", "resume", "jd") else None)
+    custom = (body.question or "").strip()[:500]
+    if custom:
+        # Question-bank practice: this question first, then the mode bank.
+        bank = [q for q in pick_questions(body.mode, offset=db.session_count())
+                if q != custom]
+        questions = ([custom] + bank)[:QUESTIONS_PER_SESSION]
+    elif project and body.mode == "resume":
         questions = await generate_resume_questions(project)
+    elif project and body.mode == "jd":
+        questions = await generate_jd_questions(project)
     elif project:
         # Questions grounded in the project the user added.
         questions = await generate_project_questions(project)
@@ -645,8 +714,11 @@ def _session_summary(session: dict) -> dict:
 
 @app.get("/api/history")
 def history():
-    """Past sessions, newest first, with per-session averages."""
-    return {"sessions": [_session_summary(s) for s in db.list_sessions()]}
+    """Past sessions + tool runs, newest first."""
+    return {
+        "sessions": [_session_summary(s) for s in db.list_sessions()],
+        "tool_runs": db.list_tool_runs(),
+    }
 
 
 @app.get("/api/progress")
@@ -655,7 +727,14 @@ def progress():
     sessions = [
         s for s in reversed(db.list_sessions()) if s["status"] == "completed"
     ]
-    return {"sessions": [_session_summary(s) for s in sessions]}
+    resume_runs = list(reversed(db.list_tool_runs(kind="resume_score")))
+    return {
+        "sessions": [_session_summary(s) for s in sessions],
+        "resume_scores": [
+            {"score": r["score"], "label": r["label"],
+             "created_at": r["created_at"]} for r in resume_runs
+        ],
+    }
 
 
 @app.get("/api/sessions/{session_id}/report")
@@ -678,6 +757,171 @@ def report(session_id: str):
     }
 
 
+# ---------- Platform tools: resume scorer, JD match, question bank ----------
+
+MAX_JD_CHARS = 20000
+MIN_JD_CHARS = 80
+
+
+async def _score_resume(text: str, target_role: str) -> dict:
+    started = time.perf_counter()
+    heuristics = heuristic_score(text)
+    review = await review_resume(text, target_role)
+    if review:
+        llm_score = round(sum(review["scores"].values())
+                          / len(review["scores"]) * 10)
+        overall = round(0.5 * heuristics["score"] + 0.5 * llm_score)
+        basis = ("50% measurable checks + 50% reviewer judgement "
+                 "(impact, clarity, relevance, structure).")
+    else:
+        llm_score = None
+        overall = heuristics["score"]
+        basis = ("Measurable checks only this time — the reviewer layer "
+                 "was unavailable, so treat this as a floor, not a verdict.")
+    run_id = db.add_tool_run(
+        "resume_score", overall, target_role.strip()[:160] or "Resume",
+        {"heuristic_score": heuristics["score"], "llm_score": llm_score})
+    return {
+        "run_id": run_id,
+        "overall_score": overall,
+        "label": score_label(overall),
+        "basis": basis,
+        "heuristic_score": heuristics["score"],
+        "llm_score": llm_score,
+        "components": heuristics["components"],
+        "stats": heuristics["stats"],
+        "review": review,
+        "mock_ai": mock_mode(),
+        "latency_seconds": round(time.perf_counter() - started, 2),
+    }
+
+
+@app.post("/api/resume-score")
+async def resume_score(body: ResumeScoreRequest, request: Request):
+    """Score a resume: transparent heuristics + LLM judgement layer."""
+    check_session_rate_limit(request)
+    try:
+        text = validate_resume_text(body.text)
+    except ResumeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return await _score_resume(text, body.target_role)
+
+
+@app.post("/api/resume-score/pdf")
+async def resume_score_pdf(request: Request,
+                           file: UploadFile = File(...),
+                           target_role: str = Form("")):
+    """Score an uploaded PDF resume; returns the extracted-text preview
+    alongside the score so the user can see exactly what was read."""
+    check_session_rate_limit(request)
+    extracted = await _read_pdf_upload(file)
+    try:
+        text = validate_resume_text(extracted["text"])
+    except ResumeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    result = await _score_resume(text, target_role)
+    result["extracted"] = {k: extracted[k] for k in
+                           ("filename", "pages", "word_count", "preview")}
+    result["extracted_text"] = text
+    return result
+
+
+async def _jd_match(resume_text: str, jd_text: str,
+                    role_label: str) -> dict:
+    started = time.perf_counter()
+    jd_text = (jd_text or "").strip()
+    if len(jd_text) < MIN_JD_CHARS:
+        raise HTTPException(
+            status_code=400,
+            detail="Paste more of the job description — at least the "
+                   "requirements/skills section — so the match means something.")
+    jd_text = jd_text[:MAX_JD_CHARS]
+    extra = await extract_jd_keywords(jd_text)
+    result = jd_match(resume_text, jd_text, extra)
+    if not result["jd_keywords"]:
+        raise HTTPException(
+            status_code=400,
+            detail="We couldn't find recognisable skills in that job "
+                   "description. Paste the requirements section and try again.")
+    run_id = db.add_tool_run(
+        "jd_match", result["match_percent"],
+        role_label.strip()[:160] or "Job description",
+        {"matched": result["matched"], "missing": result["missing"]})
+    return {
+        "run_id": run_id,
+        **result,
+        "mock_ai": mock_mode(),
+        "latency_seconds": round(time.perf_counter() - started, 2),
+    }
+
+
+@app.post("/api/jd-match")
+async def jd_match_endpoint(body: JdMatchRequest, request: Request):
+    """Keyword coverage of a job description by the user's resume."""
+    check_session_rate_limit(request)
+    try:
+        resume_text = validate_resume_text(body.resume_text)
+    except ResumeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return await _jd_match(resume_text, body.jd_text, body.role_label)
+
+
+@app.post("/api/jd-match/pdf")
+async def jd_match_pdf(request: Request,
+                       file: UploadFile = File(...),
+                       jd_text: str = Form(...),
+                       role_label: str = Form("")):
+    """JD match with the resume side as an uploaded PDF."""
+    check_session_rate_limit(request)
+    extracted = await _read_pdf_upload(file)
+    try:
+        resume_text = validate_resume_text(extracted["text"])
+    except ResumeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    result = await _jd_match(resume_text, jd_text, role_label)
+    result["extracted"] = {k: extracted[k] for k in
+                           ("filename", "pages", "word_count", "preview")}
+    result["extracted_text"] = resume_text
+    return result
+
+
+@app.get("/api/questions")
+def question_bank(mode: str = "", category: str = "", group: str = "",
+                  difficulty: str = "", q: str = ""):
+    """Browse/search the full question bank.
+
+    Categories cover DSA topics, CS fundamentals, ML/AI basics, and the
+    interview rounds. Filters: category id, group, difficulty
+    (Easy/Medium/Hard), free-text q. `mode` is the legacy spelling of
+    category for round banks. Each question carries its difficulty and
+    each category the session mode "Practise this" should start.
+    """
+    needle = q.strip().lower()
+    wanted_diff = difficulty.strip().capitalize()
+    categories = []
+    for cat in bank_categories(MODES):
+        if category and category != cat["id"]:
+            continue
+        if mode and mode != cat["id"]:
+            continue
+        if group and group.lower() != cat["group"].lower():
+            continue
+        questions = [
+            item for item in cat["questions"]
+            if (not needle or needle in item["text"].lower())
+            and (wanted_diff not in DIFFICULTIES
+                 or item["difficulty"] == wanted_diff)
+        ]
+        if questions:
+            categories.append({**cat, "questions": questions})
+    return {"categories": categories,
+            "groups": sorted({c["group"] for c in bank_categories(MODES)},
+                             key=["DSA", "CS fundamentals", "ML / AI",
+                                  "Interview rounds"].index),
+            "difficulties": list(DIFFICULTIES),
+            "total": sum(len(c["questions"]) for c in categories)}
+
+
 # ---------- Single-service deployment: serve the frontend ----------
 # In production one service serves API + website (same origin, HTTPS from
 # the platform, so the microphone works). Locally the frontend can still
@@ -686,6 +930,23 @@ _frontend_dir = Path(os.getenv(
     "FRONTEND_DIR",
     str(Path(__file__).resolve().parent.parent.parent / "frontend"),
 ))
+class _FrontendFiles(StaticFiles):
+    """Static frontend with cache rules that prevent stale-UI bugs:
+    the HTML page is always revalidated (so new asset versions are
+    picked up immediately), while versioned assets (?v=...) may be
+    cached hard because their URL changes with every release."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        query = scope.get("query_string", b"").decode("latin-1")
+        if path in ("", ".", "index.html") or path.endswith(".html"):
+            response.headers["Cache-Control"] = "no-cache"
+        elif "v=" in query:
+            response.headers["Cache-Control"] = (
+                "public, max-age=31536000, immutable")
+        return response
+
+
 if _frontend_dir.is_dir():
-    app.mount("/", StaticFiles(directory=str(_frontend_dir), html=True),
+    app.mount("/", _FrontendFiles(directory=str(_frontend_dir), html=True),
               name="frontend")

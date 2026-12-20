@@ -1,22 +1,54 @@
 # MockMate
 
-**A voice mock-interview coach that interviews you out loud.**
+**Interview and resume prep, out loud.** A voice mock-interview coach,
+a resume scorer, and a job-description matcher in one free site.
 
 Most interview prep happens silently — reading questions, typing answers.
 Real interviews are spoken. MockMate closes that gap: it asks you interview
 questions in a real voice, listens to your spoken answer, asks a follow-up
 based on what you actually said, and then tells you honestly how the answer
-landed — both what you said and how you said it.
+landed — both what you said and how you said it. Around that coach sit the
+tools that get you into the room: a resume scorer that shows its working,
+and a JD matcher that tells you whether your resume speaks the job's
+language — then lets you practise an interview for that exact role.
 
 > Live demo: deployment in progress. This README will carry the link as soon
 > as MockMate is hosted.
+
+## The tools
+
+- **Mock Interview** — all seven voice rounds (your project, your resume,
+  HR, DSA, company styles) plus JD practice, with follow-ups, rubric
+  scoring, retries, and a progress chart.
+- **Resume Scorer** — upload your resume PDF (drag and drop, or paste the
+  text) and get a score out of 100 you can
+  audit: measurable checks (quantified bullets, action verbs, sections,
+  contact details, length, weak filler phrases) plus reviewer judgement on
+  impact, clarity, relevance, and structure. Fixes come in priority order,
+  and your weakest bullets are rewritten — with `[X]` placeholders where a
+  number is missing, because inventing your metrics would be lying.
+- **JD Match** — upload your resume PDF, paste a job description, and see
+  which required skills
+  your resume already proves, which are missing, and where to add them
+  truthfully. It is keyword coverage, labelled as such — not a hiring
+  prediction, and never an invitation to stuff skills you can't defend.
+  One click turns the JD into a practice interview for that role.
+- **Question Bank** — 166 questions: DSA by topic (arrays, hashing, trees,
+  graphs, DP, and more), CS fundamentals (OOP, DBMS, OS, networks), ML/AI
+  basics, and every interview round. Filter by category and difficulty
+  (Easy/Medium/Hard), search, and practise any single question out loud;
+  it opens your session.
+- **History** — interview sessions, resume scores, and JD matches in one
+  place, so "am I improving?" has numbers, not feelings.
 
 ## What using MockMate feels like
 
 1. **Pick your round.** Project deep-dive, Resume round, HR, DSA
    explanation, or a company style — big-tech DSA, startup, or
    service-company HR.
-2. **Add your project.** In Project deep-dive, paste your project's GitHub
+2. **Add your material.** Upload your resume PDF for the scorer, JD match,
+   or resume round — MockMate shows you the text it read before scoring.
+   In Project deep-dive, paste your project's GitHub
    link — or describe it yourself if the repo is private or doesn't exist
    yet. MockMate reads it and interviews you about *that* project: its
    problem, its design, its hardest bug, its numbers. Not generic questions,
@@ -110,8 +142,9 @@ MockMate is designed to cost ₹0 to build, run, and demo:
 | Follow-ups and scoring | Groq free chat model, structured rubric output |
 | Question voice | Browser speech synthesis |
 | Backend | FastAPI |
+| PDF reading | pypdf (pure Python) |
 | Storage | SQLite |
-| Frontend | Vanilla HTML/CSS/JS, clean black interface |
+| Frontend | Vanilla HTML/CSS/JS, clean black interface, no build step |
 
 One API key powers both transcription and the interviewer brain. Scoring
 uses a fixed rubric with structured output and defensive parsing, so a
@@ -134,6 +167,15 @@ free-tier rate limits.
   metrics, error handling, security limits
 - ✅ Resume round and company-style modes (big-tech DSA, startup,
   service-company HR)
+- ✅ Platform v2: home + navigation, Resume Scorer (heuristics + reviewer
+  judgement, prioritised fixes, bullet rewrites), JD Match with
+  practise-for-this-role, browsable/searchable question bank, unified
+  history
+- ✅ Platform v2.1: PDF resume upload (drag and drop) for the scorer, JD
+  match, and resume round, with extracted-text preview; all 7 rounds plus
+  JD practice on one picker; question bank expanded to 166 questions
+  across DSA topics, CS fundamentals, ML/AI, and the rounds, with
+  category/difficulty filters
 - 🔜 Public deployment with a live demo link
 - 🔜 Streaming transcription for lower latency
 - 🔜 Accounts and shareable reports

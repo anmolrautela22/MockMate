@@ -337,3 +337,172 @@ async def generate_resume_questions(profile: dict) -> list[str]:
     content = await _groq_chat(_resume_questions_prompt(profile), max_tokens=800)
     # Reuse the defensive parser; generic fallback names the resume.
     return parse_generated_questions(content, "your strongest resume project")
+
+
+# ---------- platform tools: resume scorer, JD match, JD practice ----------
+
+RESUME_RUBRIC = ["impact", "clarity", "relevance", "structure"]
+
+MOCK_RESUME_REVIEW = {
+    "scores": {"impact": 7, "clarity": 8, "relevance": 7, "structure": 8},
+    "strengths": [
+        "Mock review: projects are named with their tech stack.",
+        "Mock review: skills section is easy to scan.",
+        "Mock review: education details are complete.",
+    ],
+    "fixes": [
+        "Mock fix: add a number to your strongest project bullet.",
+        "Mock fix: start every bullet with an action verb.",
+        "Mock fix: cut filler phrases like 'responsible for'.",
+        "Mock fix: move your strongest project to the top.",
+        "Mock fix: link your GitHub next to your email.",
+    ],
+    "rewrites": [
+        {"before": "Mock before: worked on a movie recommender project.",
+         "after": "Mock after: Built a mood-aware movie recommender over [X] titles; "
+                  "ranked results with embeddings and measured quality on [X] test queries."},
+        {"before": "Mock before: responsible for testing the model.",
+         "after": "Mock after: Evaluated the model on a held-out set, reaching [X]% accuracy "
+                  "and cutting false positives by [X]%."},
+    ],
+    "mock": True,
+}
+
+
+def _clamp10(value) -> int:
+    try:
+        return max(0, min(10, int(round(float(value)))))
+    except (TypeError, ValueError):
+        return 5
+
+
+def _str_items(raw, cap, length=300):
+    if not isinstance(raw, list):
+        return []
+    return [str(x).strip()[:length] for x in raw if str(x).strip()][:cap]
+
+
+def parse_resume_review(text: str | None) -> dict | None:
+    """Parse the LLM resume review defensively. None -> heuristics only."""
+    if not text:
+        return None
+    cleaned = re.sub(r"```(?:json)?", "", text).strip()
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start == -1 or end <= start:
+        return None
+    try:
+        data = json.loads(cleaned[start:end + 1])
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    raw_scores = data.get("scores") if isinstance(data.get("scores"), dict) else {}
+    if not raw_scores:
+        return None
+    rewrites = []
+    for item in data.get("rewrites") or []:
+        if isinstance(item, dict) and item.get("before") and item.get("after"):
+            rewrites.append({"before": str(item["before"])[:400],
+                             "after": str(item["after"])[:500]})
+    return {
+        "scores": {key: _clamp10(raw_scores.get(key)) for key in RESUME_RUBRIC},
+        "strengths": _str_items(data.get("strengths"), 3),
+        "fixes": _str_items(data.get("fixes"), 5),
+        "rewrites": rewrites[:3],
+        "mock": False,
+    }
+
+
+async def review_resume(resume_text: str, target_role: str = "") -> dict | None:
+    """LLM judgement layer for the Resume Scorer. None on any failure."""
+    if os.getenv("MOCK_AI") == "1":
+        return dict(MOCK_RESUME_REVIEW)
+    role_line = f"Target role: {target_role[:120]}\n" if target_role.strip() else ""
+    prompt = f"""You are an honest resume coach for a third-year engineering
+student targeting software / AI-ML internships. {role_line}
+Review this resume. Score 0-10 on: impact (results and numbers, not duties),
+clarity (scannable, specific language), relevance (fit for the target role /
+software-AI internships), structure (sections, ordering, consistency).
+
+Rules: use only facts in the resume. NEVER invent metrics — in rewrites use
+[X] placeholders where a number is missing. Fixes must be specific and
+prioritised (biggest win first). Rewrites must start from actual bullet text.
+
+Reply with ONLY a JSON object, no markdown, exactly this shape:
+{{"scores": {{"impact": 5, "clarity": 5, "relevance": 5, "structure": 5}},
+ "strengths": ["<s1>", "<s2>", "<s3>"],
+ "fixes": ["<f1>", "<f2>", "<f3>", "<f4>", "<f5>"],
+ "rewrites": [{{"before": "<actual bullet>", "after": "<stronger bullet with [X] for missing numbers>"}},
+              {{"before": "<actual bullet>", "after": "<stronger bullet>"}}]}}
+
+Resume:
+{resume_text[:9000]}"""
+    content = await _groq_chat(prompt, max_tokens=1100)
+    return parse_resume_review(content)
+
+
+def parse_jd_keywords(text: str | None) -> list[str]:
+    """Extra JD keywords from the LLM, defensively parsed."""
+    if not text:
+        return []
+    cleaned = re.sub(r"```(?:json)?", "", text).strip()
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start == -1 or end <= start:
+        return []
+    try:
+        data = json.loads(cleaned[start:end + 1])
+    except json.JSONDecodeError:
+        return []
+    if not isinstance(data, dict):
+        return []
+    return _str_items(data.get("keywords"), 15, length=60)
+
+
+async def extract_jd_keywords(jd_text: str) -> list[str]:
+    """LLM keyword extraction to widen the heuristic dictionary. [] on failure."""
+    if os.getenv("MOCK_AI") == "1":
+        return []
+    prompt = f"""Extract the concrete skills, tools, and technologies this job
+description asks for. Only things actually named or clearly required.
+Reply with ONLY a JSON object, no markdown:
+{{"keywords": ["<skill>", "<skill>"]}}
+
+Job description:
+{jd_text[:6000]}"""
+    content = await _groq_chat(prompt, max_tokens=400)
+    return parse_jd_keywords(content)
+
+
+def mock_jd_questions(context: dict) -> list[str]:
+    name = context.get("name") or "this role"
+    return [
+        f"Mock question: why are you a fit for {name}? Connect your projects to it.",
+        "Mock question: which required skill from the job description is your strongest, and what proves it?",
+        "Mock question: the JD asks for skills you may not have yet. How would you close that gap in the first month?",
+        "Mock question: tell me about a project that matches what this team builds.",
+        "Mock question: what would you build or improve first if you joined this team?",
+    ]
+
+
+async def generate_jd_questions(context: dict) -> list[str]:
+    """Interview questions seeded with a job description (+ resume context)."""
+    if os.getenv("MOCK_AI") == "1":
+        return mock_jd_questions(context)
+    prompt = f"""You are an interviewer for this role:
+{context.get('name', 'Target role')}
+{str(context.get('readme_excerpt') or '')[:5000]}
+
+The candidate's background: {context.get('description', '')}
+Skills they match: {context.get('tech_stack', '')}
+
+Write exactly {QUESTIONS_PER_SESSION} main interview questions tailored to
+THIS job description: fit for the role, depth in the required skills they
+claim, how they would handle a required area they are weaker in, a project
+that matches the team's work, and what they would do first in the role.
+Use only facts above; do not invent company details. Each question one or
+two sentences, spoken style, ending in "?".
+
+Reply with ONLY a JSON object, no markdown:
+{{"questions": ["<q1>", "<q2>", "<q3>", "<q4>", "<q5>"]}}"""
+    content = await _groq_chat(prompt, max_tokens=800)
+    return parse_generated_questions(content, context.get("name") or "this role")

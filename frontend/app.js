@@ -33,34 +33,52 @@ function speak(text) {
 async function checkBackend() {
   try {
     const data = await (await fetch(`${API}/health`)).json();
-    $("status").textContent = data.mock_ai
-      ? "Backend connected (mock mode — sample transcript and scores)."
-      : "Backend connected.";
+    if ($("status").textContent.startsWith("Could not reach the server")) {
+      $("status").textContent = "";
+    }
     return data.mock_ai;
   } catch {
-    $("status").textContent = "Backend not reachable right now. Wait a moment — a sleeping free server can take up to a minute to wake — then refresh.";
+    $("status").textContent = "Could not reach the server. It may be waking up — wait a moment, then refresh.";
     return false;
   }
 }
 
 async function loadModes() {
   try {
-    const data = await (await fetch(`${API}/api/modes`)).json();
+    const res = await fetch(`${API}/api/modes`);
+    if (!res.ok) throw new Error("modes failed");
+    const data = await res.json();
     $("modes").innerHTML = "";
     for (const mode of data.modes) {
       const btn = document.createElement("button");
       btn.className = "mode-btn";
-      btn.innerHTML = `<strong></strong><span></span>`;
+      btn.type = "button";
+      btn.innerHTML = `<strong></strong><span class="mode-desc"></span>` +
+        `<span class="mode-meta"></span>`;
       btn.querySelector("strong").textContent = mode.label;
-      btn.querySelector("span").textContent = mode.description;
+      btn.querySelector(".mode-desc").textContent = mode.description;
+      btn.querySelector(".mode-meta").textContent =
+        `${mode.questions_per_session || 5} questions + follow-ups`;
       btn.addEventListener("click", () =>
         mode.id === "project" ? showProjectPanel()
         : mode.id === "resume" ? showResumePanel()
+        : mode.id === "jd" ? (window.location.hash = "#jd")
         : startSession(mode.id));
       $("modes").appendChild(btn);
     }
+    if (!data.modes.length) throw new Error("no modes");
   } catch {
-    $("status").textContent = "Could not load the interview modes. Wait a moment and refresh — a sleeping free server can take up to a minute to wake.";
+    $("modes").innerHTML = "";
+    const box = document.createElement("div");
+    box.className = "empty-state";
+    box.textContent = "The rounds could not load — the server may still be waking up. ";
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = "Try again";
+    retry.addEventListener("click", loadModes);
+    box.appendChild(retry);
+    $("modes").appendChild(box);
+    $("status").textContent = "Could not load the interview rounds yet.";
   }
 }
 
@@ -216,7 +234,8 @@ $("resume-back-btn").addEventListener("click", () => {
   $("picker-box").hidden = false;
 });
 
-async function startSession(mode, project = null) {
+async function startSession(mode, project = null, question = null) {
+  showView("interview");
   $("status").textContent = "Starting your interview…";
   $("status").classList.add("thinking");
   $("project-status").textContent = project
@@ -231,7 +250,11 @@ async function startSession(mode, project = null) {
     const res = await fetch(`${API}/api/sessions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(project ? { mode, project } : { mode }),
+      body: JSON.stringify({
+        mode,
+        ...(project ? { project } : {}),
+        ...(question ? { question } : {}),
+      }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || "Could not start session");
@@ -244,6 +267,7 @@ async function startSession(mode, project = null) {
     $("resume-box").hidden = true;
     $("report-box").hidden = true;
     $("interview-box").hidden = false;
+    window.scrollTo({ top: 0, behavior: "smooth" });
     showPrompt(data.prompt);
   } catch (err) {
     const message = err.message === "Failed to fetch"
@@ -349,7 +373,7 @@ $("record-btn").addEventListener("click", async () => {
   recorder.ondataavailable = (e) => chunks.push(e.data);
   recorder.onstop = async () => {
     stream.getTracks().forEach((t) => t.stop());
-    $("record-btn").textContent = "🎙️ Start answering";
+    $("record-btn").textContent = "Start answering";
     const duration = (Date.now() - startedAt) / 1000;
     if (duration < 1.5) {
       $("interview-status").textContent =
@@ -389,7 +413,7 @@ $("record-btn").addEventListener("click", async () => {
   };
   recorder.start();
   startedAt = Date.now();
-  $("record-btn").textContent = "⏹️ Stop and get feedback";
+  $("record-btn").textContent = "Stop and get feedback";
   $("interview-status").textContent = "Recording… speak naturally.";
 });
 
@@ -538,8 +562,9 @@ $("restart-btn").addEventListener("click", () => {
   $("report-box").hidden = true;
   $("interview-box").hidden = true;
   $("project-box").hidden = true;
-  $("history-box").hidden = true;
+  $("resume-box").hidden = true;
   $("picker-box").hidden = false;
+  showView("interview");
   checkBackend();
 });
 
@@ -572,12 +597,7 @@ function progressChart(sessions) {
 }
 
 async function loadHistory() {
-  $("picker-box").hidden = true;
-  $("report-box").hidden = true;
-  $("project-box").hidden = true;
-  $("resume-box").hidden = true;
-  $("interview-box").hidden = true;
-  $("history-box").hidden = false;
+  showView("history");
   $("progress-chart").innerHTML = "<p class=\"sub\">Loading…</p>";
   $("history-list").innerHTML = "";
   try {
@@ -586,9 +606,10 @@ async function loadHistory() {
       (await fetch(`${API}/api/history`)).json(),
     ]);
     $("progress-chart").innerHTML = progressChart(progress.sessions);
+    renderToolHistory(history.tool_runs || []);
     const list = $("history-list");
     if (!history.sessions.length) {
-      list.innerHTML = "<p class=\"sub\">No sessions yet. Your first interview will appear here.</p>";
+      list.innerHTML = "<div class=\"empty-state\">No sessions yet. Your first interview will appear here.</div>";
       return;
     }
     for (const s of history.sessions) {
@@ -619,13 +640,573 @@ async function loadHistory() {
   }
 }
 
-$("history-btn").addEventListener("click", loadHistory);
-$("report-history-btn").addEventListener("click", loadHistory);
-$("history-back-btn").addEventListener("click", () => {
-  $("history-box").hidden = true;
-  $("picker-box").hidden = false;
-  checkBackend();
-});
+function renderToolHistory(runs) {
+  const box = $("tool-history-list");
+  box.innerHTML = "";
+  if (!runs.length) {
+    box.innerHTML = "<div class=\"empty-state\">No resume scores or JD matches yet. " +
+      "Score your resume and the trend starts here.</div>";
+    return;
+  }
+  for (const run of runs) {
+    const div = document.createElement("div");
+    div.className = "report-answer";
+    const title = document.createElement("h3");
+    const when = new Date(run.created_at).toLocaleString();
+    title.textContent = run.kind === "resume_score"
+      ? `Resume score ${run.score}/100 — ${run.label} · ${when}`
+      : `JD match ${run.score}% — ${run.label} · ${when}`;
+    div.appendChild(title);
+    box.appendChild(div);
+  }
+}
 
 checkBackend();
 loadModes();
+
+// ---------- Platform: hash routing between tools ----------
+
+const VIEWS = ["home", "interview", "scorer", "jd", "questions", "history"];
+let questionsLoaded = false;
+
+function showView(name) {
+  if (!VIEWS.includes(name)) name = "home";
+  for (const view of VIEWS) {
+    $(`view-${view}`).hidden = view !== name;
+  }
+  document.querySelectorAll("[data-nav]").forEach((link) => {
+    link.classList.toggle("active", link.dataset.nav === name);
+    if (link.dataset.nav === name) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+}
+
+function route() {
+  const name = (window.location.hash || "#home").slice(1);
+  showView(name);
+  if (name === "interview" && !$("picker-box").hidden) loadModes();
+  if (name === "history") loadHistory();
+  if (name === "questions" && !questionsLoaded) loadQuestionBank();
+  window.scrollTo({ top: 0 });
+}
+window.addEventListener("hashchange", route);
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+function barRow(label, points, max, status, detail) {
+  const row = el("div", "bar-row");
+  const head = el("div", "bar-head");
+  head.append(el("span", null, label),
+              el("span", "bar-points", `${points} / ${max}`));
+  const track = el("div", "bar-track");
+  const fill = el("div", `bar-fill ${status || ""}`);
+  track.appendChild(fill);
+  row.append(head, track);
+  if (detail) row.appendChild(el("p", "bar-detail", detail));
+  requestAnimationFrame(() => {
+    fill.style.width = `${Math.max(0, Math.min(100, (points / max) * 100))}%`;
+  });
+  return row;
+}
+
+function scoreRing(score) {
+  const radius = 62;
+  const circumference = 2 * Math.PI * radius;
+  const wrap = el("div", "score-ring");
+  wrap.innerHTML =
+    `<svg width="148" height="148" viewBox="0 0 148 148" role="img" ` +
+    `aria-label="Resume score ${score} out of 100">` +
+    `<circle class="ring-track" cx="74" cy="74" r="${radius}"/>` +
+    `<circle class="ring-value" cx="74" cy="74" r="${radius}" ` +
+    `stroke-dasharray="${circumference}" stroke-dashoffset="${circumference}"/>` +
+    `</svg>`;
+  const centre = el("div", "ring-centre");
+  centre.append(el("span", "ring-number", String(score)),
+                el("span", "ring-of", "out of 100"));
+  wrap.appendChild(centre);
+  requestAnimationFrame(() => {
+    wrap.querySelector(".ring-value").style.strokeDashoffset =
+      String(circumference * (1 - score / 100));
+  });
+  return wrap;
+}
+
+// ---------- PDF / file dropzones ----------
+
+function wireDropzone(zoneId, inputId, nameId, onFile) {
+  const zone = $(zoneId), input = $(inputId), nameEl = $(nameId);
+  const show = (file) => {
+    nameEl.hidden = false;
+    nameEl.textContent = `${file.name} · ${(file.size / 1024).toFixed(0)} KB — ready`;
+  };
+  const handle = (file) => { if (file) { show(file); onFile(file); } };
+  zone.addEventListener("click", () => input.click());
+  zone.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); }
+  });
+  input.addEventListener("change", () => handle(input.files[0]));
+  for (const eventName of ["dragenter", "dragover"]) {
+    zone.addEventListener(eventName, (e) => {
+      e.preventDefault(); zone.classList.add("dragging");
+    });
+  }
+  for (const eventName of ["dragleave", "drop"]) {
+    zone.addEventListener(eventName, (e) => {
+      e.preventDefault(); zone.classList.remove("dragging");
+    });
+  }
+  zone.addEventListener("drop", (e) => handle(e.dataTransfer.files[0]));
+  return { clear() { input.value = ""; nameEl.hidden = true; } };
+}
+
+function extractedPreview(extracted) {
+  const box = el("div", "extracted-preview");
+  box.appendChild(el("h3", null,
+    `Read from ${extracted.filename} — ${extracted.pages} page` +
+    `${extracted.pages === 1 ? "" : "s"}, ${extracted.word_count} words`));
+  extracted.preview.forEach((line) => box.appendChild(el("p", null, line)));
+  box.appendChild(el("p", "caveat", "…and the rest of the resume below it."));
+  return box;
+}
+
+// ---------- Resume Scorer ----------
+
+const REVIEW_LABELS = {
+  impact: "Impact", clarity: "Clarity",
+  relevance: "Relevance", structure: "Structure",
+};
+
+let scorerPdfFile = null;
+wireDropzone("scorer-dropzone", "scorer-file", "scorer-file-name", (file) => {
+  if (file.name.toLowerCase().endsWith(".pdf")) {
+    scorerPdfFile = file;
+    $("scorer-status").textContent =
+      `PDF ready: ${file.name}. Hit "Score my resume".`;
+    return;
+  }
+  scorerPdfFile = null;
+  const reader = new FileReader();
+  reader.onload = () => {
+    $("scorer-text").value = String(reader.result || "");
+    $("scorer-status").textContent = `Loaded ${file.name}. Ready to score.`;
+  };
+  reader.onerror = () => {
+    $("scorer-status").textContent =
+      "Could not read that file. Upload a PDF or paste your resume text.";
+  };
+  reader.readAsText(file);
+});
+$("scorer-text").addEventListener("input", () => { scorerPdfFile = null; });
+
+async function scoreResume() {
+  const text = $("scorer-text").value.trim();
+  if (!scorerPdfFile && !text) {
+    $("scorer-status").textContent =
+      "Drop your resume PDF above — or paste the text — then score it.";
+    return;
+  }
+  $("score-resume-btn").disabled = true;
+  $("scorer-status").textContent = scorerPdfFile
+    ? "Reading your PDF and scoring it" : "Scoring your resume";
+  $("scorer-status").classList.add("thinking");
+  try {
+    let res;
+    if (scorerPdfFile) {
+      const form = new FormData();
+      form.append("file", scorerPdfFile);
+      form.append("target_role", $("scorer-role").value.trim());
+      res = await fetch(`${API}/api/resume-score/pdf`,
+                        { method: "POST", body: form });
+    } else {
+      res = await fetch(`${API}/api/resume-score`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text, target_role: $("scorer-role").value.trim(),
+        }),
+      });
+    }
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not score that resume.");
+    renderResumeScore(data);
+    $("scorer-status").textContent =
+      `Scored in ${data.latency_seconds}s and saved to your history.`;
+  } catch (err) {
+    $("scorer-status").textContent = err.message === "Failed to fetch"
+      ? "Could not reach the server. It may be waking up — wait a few seconds and try again."
+      : err.message;
+  } finally {
+    $("scorer-status").classList.remove("thinking");
+    $("score-resume-btn").disabled = false;
+  }
+}
+$("score-resume-btn").addEventListener("click", scoreResume);
+
+function renderResumeScore(data) {
+  const box = $("scorer-result");
+  box.innerHTML = "";
+  box.hidden = false;
+  if (data.extracted) box.appendChild(extractedPreview(data.extracted));
+  if (data.extracted_text) $("scorer-text").value = data.extracted_text;
+
+  const head = el("div", "result-head");
+  head.appendChild(scoreRing(data.overall_score));
+  const summary = el("div", "result-summary");
+  summary.append(el("h3", null, data.label), el("p", null, data.basis));
+  const split = el("div", "split-line");
+  split.appendChild(el("span", "split-chip",
+    `Measurable checks: ${data.heuristic_score}/100`));
+  split.appendChild(el("span", "split-chip", data.llm_score == null
+    ? "Reviewer judgement: unavailable this time"
+    : `Reviewer judgement: ${data.llm_score}/100`));
+  summary.appendChild(split);
+  head.appendChild(summary);
+  box.appendChild(head);
+
+  const breakdown = el("div", "breakdown");
+  breakdown.appendChild(el("h3", null, "Measurable checks"));
+  for (const c of data.components) {
+    breakdown.appendChild(barRow(c.label, c.points, c.max, c.status, c.detail));
+  }
+  box.appendChild(breakdown);
+
+  if (data.review) {
+    const review = el("div", "result-section");
+    review.appendChild(el("h3", null, "Reviewer judgement"));
+    for (const [key, label] of Object.entries(REVIEW_LABELS)) {
+      const value = data.review.scores[key];
+      review.appendChild(barRow(label, value, 10,
+        value >= 8 ? "good" : value >= 5 ? "ok" : "weak"));
+    }
+    if (data.review.strengths.length) {
+      review.appendChild(el("h3", null, "What's already working"));
+      const list = el("ul", "strength-list");
+      data.review.strengths.forEach((s) => list.appendChild(el("li", null, s)));
+      review.appendChild(list);
+    }
+    if (data.review.fixes.length) {
+      review.appendChild(el("h3", null, "Fix these first"));
+      const list = el("ol", "fix-list");
+      data.review.fixes.forEach((f) => list.appendChild(el("li", null, f)));
+      review.appendChild(list);
+    }
+    if (data.review.rewrites.length) {
+      review.appendChild(el("h3", null, "Your bullets, rewritten"));
+      for (const rewrite of data.review.rewrites) {
+        const card = el("div", "rewrite");
+        card.append(el("p", "before", rewrite.before),
+                    el("p", "after", rewrite.after));
+        review.appendChild(card);
+      }
+      review.appendChild(el("p", "caveat",
+        "[X] marks a number only you know — fill it in truthfully, never invent one."));
+    }
+    box.appendChild(review);
+  }
+
+  if (data.mock_ai) {
+    box.appendChild(el("p", "mock-note",
+      "Mock mode: the measurable checks are real, the reviewer feedback is a labelled sample."));
+  }
+  box.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// ---------- Resume round PDF upload ----------
+
+wireDropzone("resume-dropzone", "resume-file", "resume-file-name",
+  async (file) => {
+    $("resume-status").textContent = "Reading your PDF";
+    $("resume-status").classList.add("thinking");
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch(`${API}/api/resume/pdf`,
+                              { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Could not read that PDF.");
+      if (data.extracted_text) $("resume-text").value = data.extracted_text;
+      selectedProject = data.resume;
+      $("resume-summary").hidden = false;
+      $("resume-name").textContent = "Here's what MockMate found";
+      $("resume-description").textContent = data.resume.description || "";
+      $("resume-meta").textContent = [
+        data.extracted
+          ? `Read ${data.extracted.word_count} words from ${data.extracted.filename}`
+          : "",
+        (data.resume.projects || []).length
+          ? `Projects: ${data.resume.projects.join(" · ")}` : "",
+        (data.resume.skills || []).length
+          ? `Skills: ${data.resume.skills.join(", ")}` : "",
+      ].filter(Boolean).join("\n");
+      $("resume-status").textContent = "Looks right? Start your resume round.";
+    } catch (err) {
+      $("resume-summary").hidden = true;
+      $("resume-status").textContent = err.message === "Failed to fetch"
+        ? "Could not reach the server. Wait a few seconds and try again."
+        : err.message;
+    } finally {
+      $("resume-status").classList.remove("thinking");
+    }
+  });
+
+// ---------- JD Match ----------
+
+let lastJdContext = null;
+let jdPdfFile = null;
+wireDropzone("jd-dropzone", "jd-file", "jd-file-name", (file) => {
+  if (file.name.toLowerCase().endsWith(".pdf")) {
+    jdPdfFile = file;
+    $("jd-status").textContent = `PDF ready: ${file.name}. Now paste the JD.`;
+    return;
+  }
+  jdPdfFile = null;
+  const reader = new FileReader();
+  reader.onload = () => {
+    $("jd-resume-text").value = String(reader.result || "");
+    $("jd-status").textContent = `Loaded ${file.name}. Now paste the JD.`;
+  };
+  reader.readAsText(file);
+});
+$("jd-resume-text").addEventListener("input", () => { jdPdfFile = null; });
+
+async function checkJdMatch() {
+  const resumeText = $("jd-resume-text").value.trim();
+  const jdText = $("jd-text").value.trim();
+  if ((!jdPdfFile && !resumeText) || !jdText) {
+    $("jd-status").textContent =
+      "Add your resume (PDF or pasted) and paste the job description first.";
+    return;
+  }
+  $("jd-match-btn").disabled = true;
+  $("jd-status").textContent = "Matching your resume against the job";
+  $("jd-status").classList.add("thinking");
+  try {
+    let res;
+    if (jdPdfFile) {
+      const form = new FormData();
+      form.append("file", jdPdfFile);
+      form.append("jd_text", jdText);
+      form.append("role_label", $("jd-role").value.trim());
+      res = await fetch(`${API}/api/jd-match/pdf`,
+                        { method: "POST", body: form });
+    } else {
+      res = await fetch(`${API}/api/jd-match`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          resume_text: resumeText, jd_text: jdText,
+          role_label: $("jd-role").value.trim(),
+        }),
+      });
+    }
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not check that match.");
+    if (data.extracted_text) $("jd-resume-text").value = data.extracted_text;
+    lastJdContext = {
+      name: $("jd-role").value.trim() || "Target role",
+      description: `Candidate resume excerpt: ${(data.extracted_text || resumeText).slice(0, 1200)}`,
+      tech_stack: data.matched.join(", "),
+      readme_excerpt: jdText.slice(0, 5000),
+      source: "jd",
+      skills: data.matched,
+      projects: [],
+    };
+    renderJdMatch(data);
+    $("jd-status").textContent =
+      `Matched in ${data.latency_seconds}s and saved to your history.`;
+  } catch (err) {
+    $("jd-status").textContent = err.message === "Failed to fetch"
+      ? "Could not reach the server. It may be waking up — wait a few seconds and try again."
+      : err.message;
+  } finally {
+    $("jd-status").classList.remove("thinking");
+    $("jd-match-btn").disabled = false;
+  }
+}
+$("jd-match-btn").addEventListener("click", checkJdMatch);
+
+function chipRow(title, items, className, emptyText) {
+  const section = el("div", "result-section");
+  section.appendChild(el("h3", null, title));
+  if (!items.length) {
+    section.appendChild(el("p", "caveat", emptyText));
+    return section;
+  }
+  const row = el("div", "chip-row");
+  items.forEach((item) => row.appendChild(el("span", `chip ${className}`, item)));
+  section.appendChild(row);
+  return section;
+}
+
+function renderJdMatch(data) {
+  const box = $("jd-result");
+  box.innerHTML = "";
+  box.hidden = false;
+  if (data.extracted) box.appendChild(extractedPreview(data.extracted));
+
+  const head = el("div", "result-head");
+  const meter = el("div", "match-meter");
+  meter.append(el("div", "match-percent", `${data.match_percent}%`),
+               el("p", "label",
+                 `${data.matched.length} of ${data.jd_keywords.length} required skills proven on your resume`));
+  const track = el("div", "match-track");
+  const fill = el("div", "match-fill");
+  track.appendChild(fill);
+  meter.appendChild(track);
+  meter.appendChild(el("p", "caveat", data.caveat));
+  head.appendChild(meter);
+  box.appendChild(head);
+  requestAnimationFrame(() => { fill.style.width = `${data.match_percent}%`; });
+
+  box.appendChild(chipRow("Already on your resume", data.matched, "matched",
+    "None of the JD's skills appear on your resume yet — start with the missing list below."));
+  box.appendChild(chipRow("Missing from your resume", data.missing, "missing",
+    "Nothing missing — your resume covers every skill this JD names."));
+
+  if (data.suggestions.length) {
+    const section = el("div", "result-section");
+    section.appendChild(el("h3", null, "Close the gap, truthfully"));
+    const list = el("ol", "fix-list");
+    data.suggestions.forEach((s) => list.appendChild(el("li", null, s)));
+    section.appendChild(list);
+    box.appendChild(section);
+  }
+
+  const practice = el("div", "result-section");
+  practice.appendChild(el("h3", null, "Now practise for this role"));
+  practice.appendChild(el("p", "caveat",
+    "A five-question voice round seeded with this job description: fit, your matched skills, and how you'd close the gaps."));
+  const btn = el("button", "btn-primary btn-large",
+    "Practise for this JD →");
+  btn.type = "button";
+  btn.addEventListener("click", () => {
+    window.location.hash = "#interview";
+    startSession("jd", lastJdContext);
+  });
+  practice.appendChild(btn);
+  box.appendChild(practice);
+
+  if (data.mock_ai) {
+    box.appendChild(el("p", "mock-note",
+      "Mock mode: keyword matching is real; interview questions will be labelled samples."));
+  }
+  box.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// ---------- Question bank ----------
+
+let bankData = null;
+const bankFilters = { group: "All", category: "All", difficulty: "All", q: "" };
+
+async function loadQuestionBank() {
+  $("questions-status").textContent = "Loading questions…";
+  try {
+    const res = await fetch(`${API}/api/questions`);
+    if (!res.ok) throw new Error("bank failed");
+    bankData = await res.json();
+    questionsLoaded = true;
+    renderBankFilters();
+    renderQuestionBank();
+  } catch {
+    $("questions-status").textContent =
+      "Could not load the question bank. Wait a moment and refresh.";
+  }
+}
+
+function filterChips(containerId, values, key, onChange) {
+  const box = $(containerId);
+  box.innerHTML = "";
+  for (const value of values) {
+    const chip = el("button", "filter-chip" +
+      (bankFilters[key] === value ? " active" : ""), value);
+    chip.type = "button";
+    chip.addEventListener("click", () => {
+      bankFilters[key] = value;
+      if (onChange) onChange();
+      renderBankFilters();
+      renderQuestionBank();
+    });
+    box.appendChild(chip);
+  }
+}
+
+function renderBankFilters() {
+  if (!bankData) return;
+  filterChips("bank-group-filters", ["All", ...bankData.groups], "group",
+              () => { bankFilters.category = "All"; });
+  filterChips("bank-difficulty-filters",
+              ["All", ...bankData.difficulties], "difficulty");
+  const cats = bankData.categories
+    .filter((c) => bankFilters.group === "All" || c.group === bankFilters.group)
+    .map((c) => c.label);
+  filterChips("bank-category-filters", ["All", ...cats], "category");
+}
+
+function renderQuestionBank() {
+  const box = $("question-bank");
+  box.innerHTML = "";
+  if (!bankData) return;
+  const needle = bankFilters.q.toLowerCase();
+  let shown = 0;
+  let lastGroup = null;
+  for (const category of bankData.categories) {
+    if (bankFilters.group !== "All" && category.group !== bankFilters.group) continue;
+    if (bankFilters.category !== "All" && category.label !== bankFilters.category) continue;
+    const questions = category.questions.filter((item) =>
+      (bankFilters.difficulty === "All" ||
+       item.difficulty === bankFilters.difficulty) &&
+      (!needle || item.text.toLowerCase().includes(needle)));
+    if (!questions.length) continue;
+    if (category.group !== lastGroup) {
+      box.appendChild(el("p", "bank-group-label", category.group));
+      lastGroup = category.group;
+    }
+    const section = el("div", "bank-category");
+    section.append(el("h3", null,
+      `${category.label} (${questions.length})`),
+      el("p", "label", category.description));
+    for (const item of questions) {
+      shown += 1;
+      const row = el("div", "bank-question");
+      const main = el("div", "bank-question-main");
+      main.appendChild(el("p", null, item.text));
+      main.appendChild(el("span",
+        `difficulty difficulty-${item.difficulty.toLowerCase()}`,
+        item.difficulty));
+      row.appendChild(main);
+      const btn = el("button", null, "Practise this");
+      btn.type = "button";
+      btn.addEventListener("click", () => {
+        window.location.hash = "#interview";
+        startSession(category.mode, null, item.text);
+      });
+      row.appendChild(btn);
+      section.appendChild(row);
+    }
+    box.appendChild(section);
+  }
+  $("questions-status").textContent = shown
+    ? `${shown} of ${bankData.total} questions shown.`
+    : "No questions match those filters. Try clearing the search or picking All.";
+  if (!shown) {
+    box.appendChild(el("div", "empty-state",
+      "Nothing matches. Try a shorter search — \"hash\", \"deadlock\", \"overfitting\"."));
+  }
+}
+
+let searchTimer = null;
+$("question-search").addEventListener("input", (event) => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    bankFilters.q = event.target.value.trim();
+    if (bankData) renderQuestionBank();
+    else loadQuestionBank();
+  }, 200);
+});
+
+route();

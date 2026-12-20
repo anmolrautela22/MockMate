@@ -203,3 +203,55 @@ def list_sessions(limit: int = 100) -> list[dict]:
         session["answers"] = list_answers(session["id"])
         sessions.append(session)
     return sessions
+
+
+# ---------- platform tools: resume scorer / JD match runs ----------
+
+def _ensure_tool_runs(conn) -> None:
+    conn.execute(
+        """CREATE TABLE IF NOT EXISTS tool_runs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
+            score INTEGER NOT NULL,
+            label TEXT NOT NULL DEFAULT '',
+            detail_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL
+        )"""
+    )
+
+
+def add_tool_run(kind: str, score: int, label: str = "",
+                 detail: dict | None = None) -> int:
+    """Store one Resume Scorer / JD Match run for history + trend."""
+    with _connect() as conn:
+        _ensure_tool_runs(conn)
+        cursor = conn.execute(
+            """INSERT INTO tool_runs (kind, score, label, detail_json, created_at)
+               VALUES (?,?,?,?,?)""",
+            (kind, int(score), (label or "")[:160],
+             json.dumps(detail or {}), _now()),
+        )
+        return cursor.lastrowid
+
+
+def list_tool_runs(kind: str | None = None, limit: int = 100) -> list[dict]:
+    """Tool runs newest first; empty on databases predating the platform."""
+    with _connect() as conn:
+        _ensure_tool_runs(conn)
+        if kind:
+            rows = conn.execute(
+                "SELECT * FROM tool_runs WHERE kind = ? "
+                "ORDER BY created_at DESC, id DESC LIMIT ?",
+                (kind, limit),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM tool_runs ORDER BY created_at DESC, id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+    runs = []
+    for row in rows:
+        run = dict(row)
+        run["detail"] = json.loads(run.pop("detail_json") or "{}")
+        runs.append(run)
+    return runs

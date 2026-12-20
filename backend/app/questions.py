@@ -108,6 +108,39 @@ MODES = {
             "Where do you see yourself after three years in this company?",
         ],
     },
+    "jd": {
+        "label": "JD practice round",
+        "description": "Practice for a specific job description: fit, required skills, and your gaps.",
+        "questions": [
+            "Why are you a fit for this exact role? Connect your projects to what the team needs?",
+            "Which required skill in this job description is your strongest, and what proves it?",
+            "The job asks for things you may not have done yet. How would you close that gap in your first month?",
+            "Tell me about a project that matches what this team builds. What did you learn that transfers?",
+            "If you joined this team tomorrow, what would you build or improve first, and why?",
+            "How would you explain your most relevant project to the hiring manager in two minutes?",
+            "What part of this job description excites you most, and what part worries you?",
+            "Do you have questions about the role or the team?",
+        ],
+    },
+    # Hidden from the round picker: the session mode behind "Practise
+    # this" for question-bank categories that aren't interview rounds
+    # (CS fundamentals, ML/AI). The chosen question is asked first, then
+    # these generic technical-explanation questions follow.
+    "practice": {
+        "label": "Question practice",
+        "description": "Practise a single bank question out loud.",
+        "hidden": True,
+        "questions": [
+            "Explain that concept again, but as if I were a smart first-year student?",
+            "What is a common misconception about this topic, and why is it wrong?",
+            "Where does this concept show up in a real project you have built?",
+            "What are the trade-offs or limits of the approach you described?",
+            "How would you test or measure whether your understanding is correct in practice?",
+            "What follow-up question would a tough interviewer ask you on this topic, and how would you answer it?",
+            "Can you give a concrete example with numbers to back up your explanation?",
+            "How does this topic connect to something else you have studied recently?",
+        ],
+    },
 }
 
 QUESTIONS_PER_SESSION = 5

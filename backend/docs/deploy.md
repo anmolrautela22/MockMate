@@ -30,7 +30,8 @@ pasting your Groq key into Render. The key never goes in git or chat.
    (`https://mockmate-xxxx.onrender.com` — the exact name is shown in
    the dashboard). You should see the black MockMate page.
 7. Verify properly, like a user:
-   - The status line says **Backend connected** (not mock mode).
+   - No error message appears under the round picker (a connection
+     problem would show there in plain words).
    - Pick a mode, answer one question out loud, and confirm you get a
      transcript, scores, and a follow-up. This proves HTTPS microphone,
      transcription, and the LLM judge all work in production.

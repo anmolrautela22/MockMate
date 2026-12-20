@@ -216,8 +216,9 @@ def complete_session(client, mode="hr"):
 
 
 def test_history_and_progress(client):
-    assert client.get("/api/history").json() == {"sessions": []}
-    assert client.get("/api/progress").json() == {"sessions": []}
+    assert client.get("/api/history").json() == {"sessions": [], "tool_runs": []}
+    assert client.get("/api/progress").json() == {
+        "sessions": [], "resume_scores": []}  # + platform tool runs
 
     first = complete_session(client, "hr")
     second = complete_session(client, "dsa")

@@ -161,6 +161,15 @@ def test_health_and_frontend_served(client):
     page = client.get("/")
     assert page.status_code == 200
     assert "MockMate" in page.text
+    # Cache-busting: versioned assets + revalidated HTML, so a browser
+    # can never pair new HTML with a previous release's CSS/JS.
+    assert "styles.css?v=2.1.3" in page.text
+    assert "app.js?v=2.1.3" in page.text
+    assert page.headers["cache-control"] == "no-cache"
+    for asset in ("/styles.css?v=2.1.3", "/app.js?v=2.1.3"):
+        res = client.get(asset)
+        assert res.status_code == 200
+        assert "immutable" in res.headers["cache-control"]
     assert client.get("/app.js").status_code == 200
 
 
