@@ -35,6 +35,9 @@ h1 {
   letter-spacing: -0.03em;
 }
 
+h2 { font-size: 22px; margin: 8px 0 14px; }
+h3 { font-size: 16px; line-height: 1.5; margin: 0 0 8px; }
+
 .sub {
   color: #a8a8a8;
   line-height: 1.6;
@@ -70,8 +73,21 @@ button {
 }
 
 button:hover { background: #202020; }
+button:disabled { opacity: 0.5; cursor: wait; }
 
-#record-btn {
+.mode-btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border-radius: 14px;
+  padding: 16px 18px;
+  margin: 0 0 12px;
+}
+
+.mode-btn strong { display: block; font-size: 17px; margin-bottom: 4px; }
+.mode-btn span { color: #9a9a9a; font-size: 14px; line-height: 1.5; }
+
+#record-btn, #continue-btn, #restart-btn {
   background: #f2f2f2;
   border-color: #f2f2f2;
   color: #000;
@@ -79,9 +95,25 @@ button:hover { background: #202020; }
   padding: 13px 22px;
 }
 
-#record-btn:hover { background: #d9d9d9; }
+#record-btn:hover, #continue-btn:hover, #restart-btn:hover { background: #d9d9d9; }
 
-#status { color: #9a9a9a; line-height: 1.5; }
+.progress-track {
+  height: 6px;
+  background: #1d1d1d;
+  border-radius: 999px;
+  margin: 0 0 18px;
+  overflow: hidden;
+}
+
+#progress-bar {
+  height: 100%;
+  width: 0;
+  background: #f2f2f2;
+  border-radius: 999px;
+  transition: width 0.4s ease;
+}
+
+#status, #interview-status { color: #9a9a9a; line-height: 1.5; }
 
 #transcript {
   color: #d8d8d8;
@@ -92,7 +124,21 @@ button:hover { background: #202020; }
   padding: 16px;
 }
 
-#metrics { padding-left: 20px; color: #c9c9c9; line-height: 1.8; }
+#scores, #metrics { padding-left: 20px; color: #c9c9c9; line-height: 1.8; }
+#strength, #improvement { color: #d8d8d8; line-height: 1.6; }
+
+#report-averages { color: #d8d8d8; line-height: 1.7; }
+
+.report-answer {
+  border: 1px solid #222;
+  border-radius: 14px;
+  padding: 18px;
+  margin: 0 0 14px;
+  background: #0d0d0d;
+}
+
+.report-answer p { color: #c9c9c9; line-height: 1.6; margin: 6px 0; }
+.report-transcript { color: #a8a8a8; font-style: italic; }
 
 @media (max-width: 560px) {
   body { padding: 20px 12px; }
@@ -100,3 +146,106 @@ button:hover { background: #202020; }
   h1 { font-size: 34px; }
   #question { font-size: 20px; }
 }
+
+/* Add your project panel */
+.field-label {
+  display: block;
+  color: #8b8b8b;
+  font-size: 13px;
+  margin: 14px 0 6px;
+}
+
+input[type="url"], input[type="text"], textarea {
+  width: 100%;
+  background: #111;
+  color: #f2f2f2;
+  border: 1px solid #2c2c2c;
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: 15px;
+  font-family: inherit;
+  margin-bottom: 6px;
+}
+
+input:focus, textarea:focus { outline: 1px solid #555; border-color: #555; }
+textarea { resize: vertical; line-height: 1.5; }
+
+.inline-row { display: flex; gap: 8px; align-items: flex-start; }
+.inline-row input { flex: 1; }
+.inline-row button { white-space: nowrap; margin-top: 1px; }
+
+#project-status { color: #c9c9c9; line-height: 1.5; min-height: 1.5em; }
+.or-label { margin: 22px 0 2px; }
+
+#project-summary {
+  border: 1px solid #2c2c2c;
+  border-radius: 14px;
+  padding: 18px;
+  margin: 14px 0 6px;
+  background: #0d0d0d;
+}
+
+#project-description { color: #d8d8d8; line-height: 1.6; margin: 6px 0; }
+
+#start-project-btn {
+  background: #f2f2f2;
+  border-color: #f2f2f2;
+  color: #000;
+  font-weight: 700;
+  padding: 13px 22px;
+  margin-top: 8px;
+}
+
+#start-project-btn:hover { background: #d9d9d9; }
+
+.project-footer {
+  border-top: 1px solid #1d1d1d;
+  margin-top: 22px;
+  padding-top: 18px;
+}
+
+/* Phase 3: retry comparison + history chart */
+#comparison-box {
+  border: 1px solid #2c2c2c;
+  border-radius: 14px;
+  padding: 16px 18px;
+  margin: 16px 0;
+  background: #0d0d0d;
+}
+.attempt { border-top: 1px solid #1d1d1d; padding: 12px 0 4px; }
+.attempt:first-of-type { border-top: none; }
+.attempt h4 { margin: 0 0 6px; font-size: 15px; }
+.attempt p { margin: 0 0 8px; line-height: 1.55; color: #d8d8d8; }
+#retry-btn { border-color: #4a4a4a; }
+.chart { width: 100%; height: auto; display: block; margin: 8px 0 20px; }
+
+/* Phase 4/5: thinking state + resume panel */
+.thinking::after {
+  content: "";
+  animation: thinking-dots 1.2s steps(4, end) infinite;
+}
+@keyframes thinking-dots {
+  0% { content: ""; }
+  25% { content: "."; }
+  50% { content: ".."; }
+  75% { content: "..."; }
+}
+#resume-status { color: #c9c9c9; line-height: 1.5; min-height: 1.5em; }
+#resume-summary {
+  border: 1px solid #2c2c2c;
+  border-radius: 14px;
+  padding: 18px;
+  margin: 14px 0;
+  background: #0d0d0d;
+}
+#resume-description { color: #d8d8d8; line-height: 1.6; margin: 6px 0; }
+#resume-meta { white-space: pre-line; line-height: 1.7; }
+#start-resume-btn, #analyse-resume-btn {
+  background: #f2f2f2;
+  border-color: #f2f2f2;
+  color: #000;
+  font-weight: 700;
+  padding: 13px 22px;
+  margin-top: 8px;
+}
+#start-resume-btn:hover, #analyse-resume-btn:hover { background: #d9d9d9; }

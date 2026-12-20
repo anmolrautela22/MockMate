@@ -1,15 +1,12 @@
+# Local single-service run, mirroring production: website + API together.
+# Put GROQ_API_KEY in .env (see .env.example), then: docker compose up --build
+# Open http://localhost:8000
 services:
-  backend:
-    build: ./backend
+  mockmate:
+    build: .
     ports:
       - "8000:8000"
     env_file:
       - .env
-  frontend:
-    image: python:3.12-slim
-    working_dir: /site
-    volumes:
-      - ./frontend:/site
-    command: python -m http.server 5173
-    ports:
-      - "5173:5173"
+    environment:
+      PORT: "8000"

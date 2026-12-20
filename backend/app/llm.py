@@ -1,0 +1,339 @@
+"""LLM question generation, follow-ups + rubric scoring via Groq chat API.
+
+Uses the same GROQ_API_KEY as Whisper transcription; no second key needed.
+Default model is Groq's current free production chat model; override with
+the GROQ_LLM_MODEL environment variable if Groq changes its catalogue.
+
+One LLM call per answer returns scores, one strength, one improvement, and
+(for main questions) one follow-up question based on the actual transcript.
+If anything goes wrong, we fall back to a labelled generic feedback instead
+of crashing the interview.
+"""
+
+import json
+import os
+import re
+
+import httpx
+import logging
+
+logger = logging.getLogger('mockmate.llm')
+
+from .questions import QUESTIONS_PER_SESSION, generic_project_questions
+
+DEFAULT_MODEL = "openai/gpt-oss-20b"
+RUBRIC = ["structure", "technical_depth", "clarity", "examples"]
+
+MOCK_FOLLOWUPS = [
+    "Mock follow-up: can you give one concrete example or number that proves that worked?",
+    "Mock follow-up: what was the hardest trade-off you faced there, and why did you choose that option?",
+    "Mock follow-up: if an interviewer pushed back on that answer, what would you say?",
+    "Mock follow-up: how would you explain that same thing to a non-technical person?",
+    "Mock follow-up: what would you do differently if you started that again today?",
+]
+
+
+def mock_feedback(question_index: int, want_followup: bool) -> dict:
+    """Deterministic sample feedback for MOCK_AI=1 (no key, no network)."""
+    return {
+        "scores": {"structure": 4, "technical_depth": 3, "clarity": 4, "examples": 3},
+        "strength": "Mock feedback: clear opening that states the problem first.",
+        "improvement": "Mock feedback: add one concrete number or example to back the claim.",
+        "followup_question": (
+            MOCK_FOLLOWUPS[question_index % len(MOCK_FOLLOWUPS)] if want_followup else None
+        ),
+        "mock": True,
+    }
+
+
+def fallback_feedback(want_followup: bool) -> dict:
+    """Used when the LLM reply cannot be parsed or the call fails."""
+    return {
+        "scores": {key: 3 for key in RUBRIC},
+        "strength": "You gave a complete answer; detailed feedback was unavailable this time.",
+        "improvement": "Try again with a clear structure: problem, approach, result.",
+        "followup_question": (
+            "Can you give a concrete example that supports your answer?"
+            if want_followup else None
+        ),
+        "mock": False,
+        "fallback": True,
+    }
+
+
+def _clamp_score(value) -> int:
+    try:
+        return max(1, min(5, int(round(float(value)))))
+    except (TypeError, ValueError):
+        return 3
+
+
+def parse_feedback(text: str, want_followup: bool) -> dict:
+    """Parse the LLM's JSON reply defensively; never raises."""
+    if not text:
+        return fallback_feedback(want_followup)
+    # Strip markdown fences, then grab the outermost {...} block.
+    cleaned = re.sub(r"```(?:json)?", "", text).strip()
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start == -1 or end <= start:
+        return fallback_feedback(want_followup)
+    try:
+        data = json.loads(cleaned[start:end + 1])
+    except json.JSONDecodeError:
+        return fallback_feedback(want_followup)
+    if not isinstance(data, dict):
+        return fallback_feedback(want_followup)
+
+    raw_scores = data.get("scores") if isinstance(data.get("scores"), dict) else {}
+    feedback = {
+        "scores": {key: _clamp_score(raw_scores.get(key)) for key in RUBRIC},
+        "strength": str(data.get("strength") or "You answered the question directly."),
+        "improvement": str(data.get("improvement") or "Add a concrete example or number."),
+        "followup_question": None,
+        "mock": False,
+    }
+    if want_followup:
+        followup = str(data.get("followup_question") or "").strip()
+        feedback["followup_question"] = (
+            followup or "Can you give a concrete example that supports your answer?"
+        )
+    return feedback
+
+
+def _project_block(project: dict | None) -> str:
+    """Grounding context so follow-ups/scoring probe the real project."""
+    if not project:
+        return ""
+    bits = [f"Project name: {project.get('name', '')}"]
+    if project.get("description"):
+        bits.append(f"Description: {project['description']}")
+    tech = project.get("tech_stack") or project.get("language")
+    if tech:
+        bits.append(f"Tech stack: {tech}")
+    if project.get("topics"):
+        bits.append("Topics: " + ", ".join(project["topics"]))
+    if project.get("readme_excerpt"):
+        bits.append("README excerpt:\n" + project["readme_excerpt"][:2500])
+    return (
+        "\nThe candidate is being interviewed about THEIR project:\n"
+        + "\n".join(bits)
+        + "\nUse only facts from this context and the candidate's answer; "
+          "do not invent features the project does not have.\n"
+    )
+
+
+def judge_prompt(mode_label: str, question: str, transcript: str, want_followup: bool,
+            project: dict | None = None) -> str:
+    followup_line = (
+        '"followup_question": "<one short follow-up question that digs into '
+        'something specific the candidate actually said>"'
+        if want_followup
+        else '"followup_question": null'
+    )
+    return f"""You are a friendly but honest interview coach for a third-year engineering
+student targeting software / AI-ML internships. Mode: {mode_label}.{_project_block(project)}
+
+Question asked: {question}
+Candidate's spoken answer (transcribed): {transcript}
+
+Score the answer 1-5 on each rubric item:
+- structure: clear flow (problem -> approach -> result, or claim -> example -> conclusion)
+- technical_depth: correct, specific technical detail (for HR, depth of reasoning)
+- clarity: easy to follow when heard once
+- examples: concrete examples, numbers, or evidence instead of vague claims
+
+Reply with ONLY a JSON object, no markdown, in exactly this shape:
+{{"scores": {{"structure": 3, "technical_depth": 3, "clarity": 3, "examples": 3}},
+ "strength": "<one specific strength, one sentence>",
+ "improvement": "<one specific improvement, one sentence>",
+ {followup_line}}}"""
+
+
+async def _groq_chat(prompt: str, max_tokens: int = 600) -> str | None:
+    """One Groq chat call asking for a JSON object. None on any failure."""
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        return None
+    model = os.getenv("GROQ_LLM_MODEL") or DEFAULT_MODEL
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.2,
+        "max_tokens": max_tokens,
+        "response_format": {"type": "json_object"},
+    }
+    if model.startswith("openai/gpt-oss"):
+        payload["reasoning_effort"] = "low"  # keep latency and token use down
+    try:
+        timeout = float(os.getenv("LLM_TIMEOUT_SECONDS", "30"))
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json=payload,
+            )
+        if resp.status_code != 200:
+            logger.warning("groq_chat_failed status=%s", resp.status_code)
+            return None
+        return resp.json()["choices"][0]["message"]["content"]
+    except Exception as exc:
+        logger.warning("groq_chat_error type=%s", type(exc).__name__)
+        return None
+
+
+async def generate_feedback(mode_label: str, question: str, transcript: str,
+                            question_index: int, want_followup: bool,
+                            project: dict | None = None) -> dict:
+    """Mock, real Groq call, or fallback. Always returns a feedback dict."""
+    if os.getenv("MOCK_AI") == "1":
+        return mock_feedback(question_index, want_followup)
+    content = await _groq_chat(
+        judge_prompt(mode_label, question, transcript, want_followup, project)
+    )
+    if content is None:
+        return fallback_feedback(want_followup)
+    return parse_feedback(content, want_followup)
+
+
+# ---------- project question generation ----------
+
+def mock_project_questions(project: dict) -> list[str]:
+    """Deterministic sample questions for mock mode, using the project name."""
+    name = project.get("name") or "your project"
+    return [
+        f"Mock question: explain {name}. What problem does it solve, and who is it for?",
+        f"Mock question: walk me through how {name} works under the hood.",
+        f"Mock question: what was the hardest bug or design decision in {name}?",
+        f"Mock question: how did you evaluate {name} \u2014 what proves it works?",
+        f"Mock question: how would {name} scale, and what are its current limits?",
+    ]
+
+
+def parse_generated_questions(text: str | None, project_name: str) -> list[str]:
+    """Parse the LLM's question list defensively; fill/fall back to generic.
+
+    Always returns exactly QUESTIONS_PER_SESSION questions.
+    """
+    fallback = generic_project_questions(project_name)
+    if not text:
+        return fallback
+    cleaned = re.sub(r"```(?:json)?", "", text).strip()
+    data = None
+    for opener, closer in (("{", "}"), ("[", "]")):
+        start, end = cleaned.find(opener), cleaned.rfind(closer)
+        if start != -1 and end > start:
+            try:
+                data = json.loads(cleaned[start:end + 1])
+                break
+            except json.JSONDecodeError:
+                continue
+    raw = data.get("questions") if isinstance(data, dict) else data
+    if not isinstance(raw, list):
+        return fallback
+    questions = []
+    for item in raw:
+        q = str(item).strip()
+        if len(q) < 10:
+            continue
+        if not q.endswith("?"):
+            q += "?"
+        if q not in questions:
+            questions.append(q)
+    for q in fallback:  # top up if the model returned too few
+        if len(questions) >= QUESTIONS_PER_SESSION:
+            break
+        if q not in questions:
+            questions.append(q)
+    return questions[:QUESTIONS_PER_SESSION]
+
+
+def _questions_prompt(project: dict) -> str:
+    return f"""You are an interviewer preparing a project deep-dive round for a
+third-year engineering student targeting software / AI-ML internships.
+{_project_block(project)}
+Write exactly {QUESTIONS_PER_SESSION} main interview questions about THIS
+project, in this order of themes:
+1. The problem it solves and who it is for
+2. Architecture / how it works under the hood, naming its actual tech
+3. The hardest bug, failure, or design trade-off
+4. Metrics / evaluation \u2014 how they know it works
+5. Scaling, limits, and what they would build next
+
+Rules: be specific to this project's real features and tech from the context
+above; do not invent features, numbers, or tools that are not mentioned.
+Each question is one or two sentences, spoken-interview style, ending in "?".
+
+Reply with ONLY a JSON object, no markdown, in exactly this shape:
+{{"questions": ["<question 1>", "<question 2>", "<question 3>", "<question 4>", "<question 5>"]}}"""
+
+
+async def generate_project_questions(project: dict) -> list[str]:
+    """Grounded questions for an added project. Mock/generic fallbacks included."""
+    if os.getenv("MOCK_AI") == "1":
+        return mock_project_questions(project)
+    content = await _groq_chat(_questions_prompt(project), max_tokens=800)
+    return parse_generated_questions(content, project.get("name") or "your project")
+
+
+# ---------- resume round (Phase 5) ----------
+
+async def extract_resume_profile(resume_text: str) -> dict:
+    """LLM extraction of projects/skills; heuristic fallback, never raises."""
+    from .resume import MOCK_RESUME_PROFILE, heuristic_profile, parse_resume_profile
+
+    if os.getenv("MOCK_AI") == "1":
+        return dict(MOCK_RESUME_PROFILE)
+    prompt = f"""Extract interview context from this resume. Reply with ONLY a JSON
+object, no markdown, in exactly this shape:
+{{"summary": "<two sentences: who this candidate is and their strongest area>",
+ "projects": ["<project name>"], "skills": ["<skill>"]}}
+Use only facts present in the resume. Do not invent projects or skills.
+
+Resume:
+{resume_text[:8000]}"""
+    content = await _groq_chat(prompt, max_tokens=500)
+    if content is None:
+        return heuristic_profile(resume_text)
+    return parse_resume_profile(content, resume_text)
+
+
+def mock_resume_questions(profile: dict) -> list[str]:
+    projects = profile.get("projects") or ["your strongest project"]
+    first = projects[0]
+    return [
+        f"Mock question: walk me through {first}. What exactly did you build?",
+        "Mock question: which skill on your resume can you defend most deeply, and why?",
+        "Mock question: pick a number or result on your resume. How was it measured?",
+        "Mock question: what was the hardest technical problem behind your resume projects?",
+        "Mock question: how does your resume prepare you for this exact role?",
+    ]
+
+
+def _resume_questions_prompt(profile: dict) -> str:
+    return f"""You are an interviewer preparing a resume round for a student
+targeting software / AI-ML internships. Interview them on THEIR resume:
+projects: {", ".join(profile.get("projects") or []) or "not listed"}
+skills: {", ".join(profile.get("skills") or []) or "not listed"}
+summary: {profile.get("description", "")}
+Resume excerpt:
+{str(profile.get("readme_excerpt") or "")[:4000]}
+
+Write exactly {QUESTIONS_PER_SESSION} main questions, in this order:
+1. Their strongest listed project, end to end
+2. A listed skill, probed deeply
+3. A result/number/claim on the resume and how it was measured
+4. The hardest technical problem behind their work
+5. Fit for the role and what they would improve next
+Be specific to names and claims actually present. Do not invent facts.
+Each question one or two sentences, spoken style, ending in "?".
+
+Reply with ONLY a JSON object, no markdown:
+{{"questions": ["<q1>", "<q2>", "<q3>", "<q4>", "<q5>"]}}"""
+
+
+async def generate_resume_questions(profile: dict) -> list[str]:
+    if os.getenv("MOCK_AI") == "1":
+        return mock_resume_questions(profile)
+    content = await _groq_chat(_resume_questions_prompt(profile), max_tokens=800)
+    # Reuse the defensive parser; generic fallback names the resume.
+    return parse_generated_questions(content, "your strongest resume project")

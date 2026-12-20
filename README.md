@@ -13,32 +13,55 @@ landed — both what you said and how you said it.
 
 ## What using MockMate feels like
 
-1. **Pick your round.** Project deep-dive, HR, or DSA explanation — the three
-   rounds that decide most software and AI/ML internship interviews.
-2. **Hear the question.** MockMate speaks it aloud, like an interviewer
+1. **Pick your round.** Project deep-dive, Resume round, HR, DSA
+   explanation, or a company style — big-tech DSA, startup, or
+   service-company HR.
+2. **Add your project.** In Project deep-dive, paste your project's GitHub
+   link — or describe it yourself if the repo is private or doesn't exist
+   yet. MockMate reads it and interviews you about *that* project: its
+   problem, its design, its hardest bug, its numbers. Not generic questions,
+   and not somebody else's projects.
+3. **Hear the question.** MockMate speaks it aloud, like an interviewer
    across the table. No reading, no typing.
-3. **Answer out loud.** You speak your answer the way you would in the real
+4. **Answer out loud.** You speak your answer the way you would in the real
    room, hesitations and all.
-4. **Get a real follow-up.** MockMate listens to your transcript and asks
+5. **Get a real follow-up.** MockMate listens to your transcript and asks
    the natural next question an interviewer would ask — probing the claim
    you just made, not reading from a script.
-5. **See your feedback.** Every answer is scored and explained before you
+6. **See your feedback.** Every answer is scored and explained before you
    move on, so each question teaches you something.
-6. **Finish with a report.** Five questions, five follow-ups, and a full
+7. **Retry on the spot.** Didn't like that answer? Retry the same question
+   immediately and see both attempts compared side by side — scores, pace,
+   fillers, pauses. Fixing one thing and hearing the difference is where
+   improvement actually happens.
+8. **Finish with a report.** Five questions, five follow-ups, and a full
    session report you can compare against your next attempt.
+9. **Watch yourself improve.** Your history and progress chart show your
+   average score across sessions, so "am I getting better?" has a number,
+   not a feeling.
 
-## The three modes
+## The rounds
 
-- **Project deep-dive** — defend your work. What problem does it solve, why
-  that design, what broke, how you debugged it, what the numbers mean.
+- **Project deep-dive** — add your own project by GitHub link or description,
+  then defend it. What problem does it solve, why that design, what broke,
+  how you debugged it, what the numbers mean. Questions are generated from
+  your project's actual README and tech, and follow-ups probe your answers
+  against it.
+- **Resume round** — paste your resume text. MockMate extracts your
+  projects and skills and interviews you on your own claims: defend the
+  strongest project, prove the numbers, explain the hardest problem.
 - **HR round** — tell me about yourself, strengths and weaknesses, conflict,
   failure, why this company. The answers everyone underprepares.
 - **DSA explanation** — not just solving the problem, but explaining your
   approach, complexity, and trade-offs out loud, the way interviewers
   actually judge you.
+- **Company styles** — big-tech DSA (clarify, optimise, prove complexity),
+  startup (product sense, ownership, shipping with little), and
+  service-company HR (background, relocation, teamwork, commitment).
 
-Each mode draws from a rotating question bank, so repeat sessions don't feel
-identical.
+Bank-based rounds rotate their questions so repeat sessions don't feel
+identical. Project and Resume questions are generated fresh from what
+you add each time.
 
 ## How you're scored
 
@@ -53,17 +76,28 @@ genuinely weigh:
 Alongside the scores you get **one strength** to keep and **one improvement**
 to fix — specific, not generic praise.
 
-MockMate also reports **delivery indicators**: your speaking speed in words
-per minute and your filler-word count ("um", "like", "basically"). These are
+MockMate also reports **delivery indicators**, measured from your actual
+voice: speaking speed in words per minute, filler-word count ("um", "like",
+"basically"), long pauses and how much of the answer was silence, pitch
+variation (mostly flat vs expressive), and volume steadiness. These are
 labelled indicators, deliberately. MockMate does not claim to measure your
 "confidence" — no honest tool can read that from a microphone. It measures
 what can be measured, and leaves the judging to the rubric.
 
-## Session report
+And the judge itself is checked: a set of golden answers — strong, mid, and
+weak, across all three modes — is scored against expected ranges, so rubric
+scores stay calibrated instead of drifting with model changes.
+
+## Session report, retries, and progress
 
 At the end of a session you get the complete picture: every question and
-follow-up, your full transcripts, per-answer scores, and session averages.
-Sessions are stored, so progress over time is visible — the same question
+follow-up, your full transcripts, per-answer scores, delivery indicators,
+and session averages. Any answer can be retried — during the session or
+from the report — and attempts are compared side by side, with averages
+counting your latest attempt.
+
+Every session is stored. The history view lists your past sessions, and the
+progress chart plots your average score over time: the same question
 answered better next week is the whole point.
 
 ## Built on a zero-cost stack
@@ -82,15 +116,28 @@ MockMate is designed to cost ₹0 to build, run, and demo:
 One API key powers both transcription and the interviewer brain. Scoring
 uses a fixed rubric with structured output and defensive parsing, so a
 malformed model reply degrades to labelled fallback feedback instead of
-breaking your session.
+breaking your session. The whole product ships as a single container —
+website and API together — with CI running the full test suite on every
+push, per-stage latency tracking, upload limits, and graceful,
+plain-language handling of blocked microphones, empty recordings, and
+free-tier rate limits.
 
 ## Roadmap
 
 - ✅ Voice loop: spoken question, spoken answer, transcript, delivery numbers
 - ✅ Interview engine: 3 modes, follow-ups, rubric scoring, session report
+- ✅ Add your project: GitHub link or manual description, questions grounded
+  in your actual work
+- ✅ Deeper analysis: pause/pitch/volume indicators, retry with attempt
+  comparison, history and progress chart, golden-answer judge checks
+- ✅ Hardened and deploy-ready: single-container deployment, CI, latency
+  metrics, error handling, security limits
+- ✅ Resume round and company-style modes (big-tech DSA, startup,
+  service-company HR)
 - 🔜 Public deployment with a live demo link
-- 🔜 Pause and pitch analysis, retry-the-same-question, progress history
-- 🔜 Resume-based questions, so MockMate interviews you on *your* resume
+- 🔜 Streaming transcription for lower latency
+- 🔜 Accounts and shareable reports
+- 🔜 Emotion signal from ToneSense, the author's speech-emotion model
 
 ---
 

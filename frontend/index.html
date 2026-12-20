@@ -10,24 +10,121 @@
   <main class="card">
     <p class="eyebrow">Voice interview practice</p>
     <h1>MockMate</h1>
-    <p class="sub">Listen to the question. Answer out loud, like a real interview. Then see your transcript, speaking speed, and filler words.</p>
+    <p class="sub">Pick a round — project, resume, HR, DSA, or a company style. Answer 5 questions out loud, each with a follow-up based on what you actually said. Then read your report.</p>
 
-    <section id="question-box">
-      <p class="label">Project deep-dive</p>
-      <p id="question">Loading question…</p>
-      <button id="speak-btn" type="button">🔊 Hear the question</button>
-      <button id="next-btn" type="button">Next question</button>
-    </section>
-
-    <section id="record-box">
-      <button id="record-btn" type="button">🎙️ Start answering</button>
+    <!-- Step 1: pick a mode -->
+    <section id="picker-box">
+      <p class="label">Choose your interview</p>
+      <div id="modes"></div>
       <p id="status">Backend: checking…</p>
+      <button id="history-btn" type="button">📈 History &amp; progress</button>
     </section>
 
-    <section id="result-box" hidden>
-      <h2>Your answer</h2>
-      <p id="transcript"></p>
-      <ul id="metrics"></ul>
+    <!-- Step 1b: add your project (Project deep-dive only) -->
+    <section id="project-box" hidden>
+      <p class="label">Project deep-dive</p>
+      <h2>Add your project</h2>
+      <p class="sub">Paste your project's GitHub link and MockMate will interview you about <em>your</em> project — its problem, design, hardest bug, and numbers. No repo, or it's private? Describe it yourself instead.</p>
+
+      <label class="field-label" for="github-url">GitHub repo link</label>
+      <div class="inline-row">
+        <input id="github-url" type="url" placeholder="https://github.com/you/your-project" />
+        <button id="fetch-project-btn" type="button">Fetch project</button>
+      </div>
+      <p id="project-status"></p>
+
+      <div id="project-summary" hidden>
+        <h3 id="project-name"></h3>
+        <p id="project-description"></p>
+        <p id="project-meta" class="label"></p>
+        <button id="start-project-btn" type="button">Start interview about this project →</button>
+      </div>
+
+      <p class="label or-label">Or describe it yourself</p>
+      <label class="field-label" for="manual-name">Project name</label>
+      <input id="manual-name" type="text" placeholder="e.g. Movie recommender" />
+      <label class="field-label" for="manual-description">What does it do?</label>
+      <textarea id="manual-description" rows="3" placeholder="A sentence or two: the problem, who it's for, how it works."></textarea>
+      <label class="field-label" for="manual-tech">Tech stack</label>
+      <input id="manual-tech" type="text" placeholder="e.g. Python, FastAPI, React" />
+      <div>
+        <button id="manual-project-btn" type="button">Use this project</button>
+      </div>
+
+      <div class="project-footer">
+        <button id="skip-project-btn" type="button">Skip — ask me generic project questions</button>
+        <button id="back-btn" type="button">← Back to modes</button>
+      </div>
+    </section>
+
+
+    <!-- Step 1c: paste your resume (Resume round only) -->
+    <section id="resume-box" hidden>
+      <p class="label">Resume round</p>
+      <h2>Paste your resume</h2>
+      <p class="sub">Copy the text from your resume PDF and paste it here. MockMate will interview you on your actual projects, skills, and claims — the way a real interviewer reads your resume before the round.</p>
+      <label class="field-label" for="resume-text">Your resume text</label>
+      <textarea id="resume-text" rows="10" placeholder="Paste your resume here — projects, skills, experience, achievements…"></textarea>
+      <p id="resume-status"></p>
+      <div id="resume-summary" hidden>
+        <h3 id="resume-name"></h3>
+        <p id="resume-description"></p>
+        <p id="resume-meta" class="label"></p>
+        <button id="start-resume-btn" type="button">Start my resume round →</button>
+      </div>
+      <div>
+        <button id="analyse-resume-btn" type="button">Read my resume</button>
+      </div>
+      <div class="project-footer">
+        <button id="skip-resume-btn" type="button">Skip — ask me generic resume questions</button>
+        <button id="resume-back-btn" type="button">← Back to modes</button>
+      </div>
+    </section>
+
+    <!-- Step 2: the interview -->
+    <section id="interview-box" hidden>
+      <p class="label" id="progress-label">Question 1 of 5</p>
+      <div class="progress-track"><div id="progress-bar"></div></div>
+      <p class="label" id="kind-label">Project deep-dive</p>
+      <p id="question">Loading…</p>
+      <button id="speak-btn" type="button">🔊 Hear the question</button>
+      <div>
+        <button id="record-btn" type="button">🎙️ Start answering</button>
+      </div>
+      <p id="interview-status"></p>
+
+      <div id="feedback-box" hidden>
+        <h2>Feedback</h2>
+        <p id="transcript"></p>
+        <ul id="scores"></ul>
+        <p id="strength"></p>
+        <p id="improvement"></p>
+        <ul id="metrics"></ul>
+        <div id="comparison-box" hidden>
+          <h3>Your attempts compared</h3>
+          <div id="comparison"></div>
+        </div>
+        <button id="retry-btn" type="button">↻ Retry this question</button>
+        <button id="continue-btn" type="button">Continue →</button>
+      </div>
+    </section>
+
+    <!-- Step 3: final report -->
+    <section id="report-box" hidden>
+      <h2 id="report-title">Your report</h2>
+      <p id="report-averages"></p>
+      <div id="report-answers"></div>
+      <button id="restart-btn" type="button">Start a new interview</button>
+      <button id="report-history-btn" type="button">📈 History &amp; progress</button>
+    </section>
+
+    <!-- Step 4: history and progress -->
+    <section id="history-box" hidden>
+      <h2>History &amp; progress</h2>
+      <p class="sub">Your average score across completed sessions. Retries count as your latest attempt, so improving an answer improves the chart.</p>
+      <div id="progress-chart"></div>
+      <div id="history-list"></div>
+      <button id="history-back-btn" type="button">← Back</button>
     </section>
   </main>
   <script src="app.js"></script>

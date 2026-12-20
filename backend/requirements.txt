@@ -3,4 +3,4 @@ uvicorn
 python-multipart
 httpx
 python-dotenv
-pytest
+numpy>=1.26,<3
