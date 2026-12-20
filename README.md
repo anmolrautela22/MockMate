@@ -12,8 +12,8 @@ tools that get you into the room: a resume scorer that shows its working,
 and a JD matcher that tells you whether your resume speaks the job's
 language — then lets you practise an interview for that exact role.
 
-> Live demo: deployment in progress. This README will carry the link as soon
-> as MockMate is hosted.
+> **Live demo: [mockmate-hrm7.onrender.com](https://mockmate-hrm7.onrender.com)**
+> Free tier, so the first visit after a quiet spell takes about a minute to wake.
 
 ## The tools
 
@@ -176,7 +176,7 @@ free-tier rate limits.
   JD practice on one picker; question bank expanded to 166 questions
   across DSA topics, CS fundamentals, ML/AI, and the rounds, with
   category/difficulty filters
-- 🔜 Public deployment with a live demo link
+- ✅ Public deployment: live on Render free tier
 - 🔜 Streaming transcription for lower latency
 - 🔜 Accounts and shareable reports
 - 🔜 Emotion signal from ToneSense, the author's speech-emotion model
