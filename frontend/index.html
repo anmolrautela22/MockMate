@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MockMate — voice interview coach</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="card">
+    <p class="eyebrow">Voice interview practice</p>
+    <h1>MockMate</h1>
+    <p class="sub">Listen to the question. Answer out loud, like a real interview. Then see your transcript, speaking speed, and filler words.</p>
+
+    <section id="question-box">
+      <p class="label">Project deep-dive</p>
+      <p id="question">Loading question…</p>
+      <button id="speak-btn" type="button">🔊 Hear the question</button>
+      <button id="next-btn" type="button">Next question</button>
+    </section>
+
+    <section id="record-box">
+      <button id="record-btn" type="button">🎙️ Start answering</button>
+      <p id="status">Backend: checking…</p>
+    </section>
+
+    <section id="result-box" hidden>
+      <h2>Your answer</h2>
+      <p id="transcript"></p>
+      <ul id="metrics"></ul>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
