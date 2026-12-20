@@ -12,8 +12,8 @@ tools that get you into the room: a resume scorer that shows its working,
 and a JD matcher that tells you whether your resume speaks the job's
 language — then lets you practise an interview for that exact role.
 
-> **Live demo: [mockmate-hrm7.onrender.com](https://mockmate-hrm7.onrender.com)**
-> Free tier, so the first visit after a quiet spell takes about a minute to wake.
+**Live demo: [mockmate-hrm7.onrender.com](https://mockmate-hrm7.onrender.com)**
+
 
 ## The tools
 
@@ -181,8 +181,3 @@ free-tier rate limits.
 - 🔜 Accounts and shareable reports
 - 🔜 Emotion signal from ToneSense, the author's speech-emotion model
 
----
-
-Built by Anmol Rautela, third-year Electrical Engineering at NIT Silchar,
-as an ML + DevOps portfolio project — and because he needed the practice
-himself.
